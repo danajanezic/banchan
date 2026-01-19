@@ -1,0 +1,257 @@
+// Banchan - Response Module
+// Handles HTTP response building and sending
+
+// Create a response object wrapping Node.js ServerResponse
+expose fn create(nodeRes) {
+    dec statusCode = 200
+    dec headers = {}
+    dec headersSent = false
+    dec body = null
+
+    // Set status code
+    fn status(code) {
+        statusCode = code
+        return getResponseObject()
+    }
+
+    // Set a header
+    fn set(name, value) {
+        headers = { ...headers, [name]: value }
+        return getResponseObject()
+    }
+
+    // Set multiple headers
+    fn setHeaders(headerObj) {
+        for key in Object.keys(headerObj) {
+            headers = { ...headers, [key]: headerObj[key] }
+        }
+        return getResponseObject()
+    }
+
+    // Get a header value
+    fn getHeader(name) {
+        return headers[name]
+    }
+
+    // Remove a header
+    fn removeHeader(name) {
+        dec newHeaders = { ...headers }
+        js(newHeaders, name) {
+            delete newHeaders[name];
+        }
+        headers = newHeaders
+        return getResponseObject()
+    }
+
+    // Set Content-Type header
+    fn type(contentType) {
+        return set("Content-Type", contentType)
+    }
+
+    // Send response body
+    fn send(data) {
+        |headersSent| => {
+            print "Warning: Headers already sent"
+            return getResponseObject()
+        }
+        |true| => {
+            body = data
+            
+            // Auto-detect content type if not set
+            |headers["Content-Type"] == undefined| => {
+                |typeof data == "object"| => {
+                    headers = { ...headers, "Content-Type": "application/json" }
+                    body = JSON.stringify(data)
+                }
+                |true| => {
+                    headers = { ...headers, "Content-Type": "text/html; charset=utf-8" }
+                }
+            }
+            
+            // Write response
+            nodeRes.statusCode = statusCode
+            for key in Object.keys(headers) {
+                nodeRes.setHeader(key, headers[key])
+            }
+            nodeRes.end(body)
+            headersSent = true
+            
+            return getResponseObject()
+        }
+    }
+
+    // Send JSON response
+    fn json(data) {
+        headers = { ...headers, "Content-Type": "application/json" }
+        body = JSON.stringify(data)
+        return send(body)
+    }
+
+    // Send HTML response
+    fn html(content) {
+        headers = { ...headers, "Content-Type": "text/html; charset=utf-8" }
+        return send(content)
+    }
+
+    // Send plain text response
+    fn text(content) {
+        headers = { ...headers, "Content-Type": "text/plain; charset=utf-8" }
+        return send(content)
+    }
+
+    // Send file (basic implementation)
+    async fn sendFile(filePath) {
+        dec fs = js {
+            return require("fs").promises;
+        }
+        dec path = js {
+            return require("path");
+        }
+        
+        try {
+            dec content = await fs.readFile(filePath)
+            dec ext = path.extname(filePath)
+            dec mimeType = getMimeType(ext)
+            
+            headers = { ...headers, "Content-Type": mimeType }
+            return send(content)
+        } catch(e) {
+            status(404)
+            return json({ error: "File not found" })
+        }
+    }
+
+    // Redirect to another URL
+    fn redirect(url, code) {
+        dec redirectCode = code
+        |code == undefined| => {
+            redirectCode = 302
+        }
+        
+        statusCode = redirectCode
+        headers = { ...headers, "Location": url }
+        return send("")
+    }
+
+    // Set cookie
+    fn cookie(name, value, options) {
+        dec opts = options
+        |options == undefined| => {
+            opts = {}
+        }
+        
+        dec cookieStr = "${name}=${encodeURIComponent(value)}"
+        
+        |opts.maxAge != undefined| => {
+            cookieStr = cookieStr + "; Max-Age=${opts.maxAge}"
+        }
+        |opts.expires != undefined| => {
+            cookieStr = cookieStr + "; Expires=${opts.expires.toUTCString()}"
+        }
+        |opts.path != undefined| => {
+            cookieStr = cookieStr + "; Path=${opts.path}"
+        }
+        |opts.domain != undefined| => {
+            cookieStr = cookieStr + "; Domain=${opts.domain}"
+        }
+        |opts.secure| => {
+            cookieStr = cookieStr + "; Secure"
+        }
+        |opts.httpOnly| => {
+            cookieStr = cookieStr + "; HttpOnly"
+        }
+        |opts.sameSite != undefined| => {
+            cookieStr = cookieStr + "; SameSite=${opts.sameSite}"
+        }
+        
+        dec existingCookies = headers["Set-Cookie"]
+        |existingCookies == undefined| => {
+            headers = { ...headers, "Set-Cookie": cookieStr }
+        }
+        |Array.isArray(existingCookies)| => {
+            headers = { ...headers, "Set-Cookie": [...existingCookies, cookieStr] }
+        }
+        |true| => {
+            headers = { ...headers, "Set-Cookie": [existingCookies, cookieStr] }
+        }
+        
+        return getResponseObject()
+    }
+
+    // Clear cookie
+    fn clearCookie(name, options) {
+        dec opts = { ...options, maxAge: 0 }
+        return cookie(name, "", opts)
+    }
+
+    // Set Link header for pagination
+    fn links(linksObj) {
+        dec linkParts = []
+        for rel in Object.keys(linksObj) {
+            linkParts = [...linkParts, "<${linksObj[rel]}>; rel=\"${rel}\""]
+        }
+        return set("Link", linkParts.join(", "))
+    }
+
+    // End response without body
+    fn end() {
+        |!headersSent| => {
+            nodeRes.statusCode = statusCode
+            for key in Object.keys(headers) {
+                nodeRes.setHeader(key, headers[key])
+            }
+            nodeRes.end()
+            headersSent = true
+        }
+        return getResponseObject()
+    }
+
+    // Get MIME type from extension
+    fn getMimeType(ext) {
+        dec mimeTypes = {
+            ".html": "text/html",
+            ".css": "text/css",
+            ".js": "application/javascript",
+            ".json": "application/json",
+            ".png": "image/png",
+            ".jpg": "image/jpeg",
+            ".jpeg": "image/jpeg",
+            ".gif": "image/gif",
+            ".svg": "image/svg+xml",
+            ".ico": "image/x-icon",
+            ".txt": "text/plain",
+            ".pdf": "application/pdf",
+            ".xml": "application/xml"
+        }
+        
+        return mimeTypes[ext] or "application/octet-stream"
+    }
+
+    // Get the response object
+    fn getResponseObject() {
+        return {
+            status: status,
+            set: set,
+            setHeaders: setHeaders,
+            getHeader: getHeader,
+            removeHeader: removeHeader,
+            type: type,
+            send: send,
+            json: json,
+            html: html,
+            text: text,
+            sendFile: sendFile,
+            redirect: redirect,
+            cookie: cookie,
+            clearCookie: clearCookie,
+            links: links,
+            end: end,
+            statusCode: statusCode,
+            headers: headers,
+            headersSent: headersSent,
+            _nodeRes: nodeRes
+        }
+    }
+
+    return getResponseObject()
+}

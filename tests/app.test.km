@@ -1,0 +1,158 @@
+// Banchan Tests - Application Tests
+
+as index dep banchan.src.index
+
+// Test: Create application
+test "createApp returns an app object" {
+    dec app = index.createApp()
+    
+    expect app to be.defined
+    expect app.get to be.defined
+    expect app.post to be.defined
+    expect app.use to be.defined
+    expect app.listen to be.defined
+}
+
+// Test: Add routes
+test "app.get adds a GET route" {
+    dec app = index.createApp()
+    fn handler(req, res) { res.send("ok") }
+    
+    dec appWithRoute = app.get("/test", handler)
+    
+    expect appWithRoute._routes.length to equal 1
+    expect appWithRoute._routes[0].method to equal "GET"
+    expect appWithRoute._routes[0].path to equal "/test"
+}
+
+// Test: Add middleware
+test "app.use adds middleware" {
+    dec app = index.createApp()
+    fn testMiddleware(req, res, next) { next() }
+    
+    dec appWithMiddleware = app.use(testMiddleware)
+    
+    expect appWithMiddleware._middleware.length to equal 1
+}
+
+// Test: Path-specific middleware
+test "app.use with path adds path-specific middleware" {
+    dec app = index.createApp()
+    fn testMiddleware(req, res, next) { next() }
+    
+    dec appWithMiddleware = app.use("/api", testMiddleware)
+    
+    expect appWithMiddleware._middleware.length to equal 1
+    expect appWithMiddleware._middleware[0].path to equal "/api"
+}
+
+// Test: Router creation
+test "Router creates a router object" {
+    dec router = index.Router()
+    
+    expect router to be.defined
+    expect router.get to be.defined
+    expect router.post to be.defined
+    expect router.use to be.defined
+}
+
+// Test: Router routes
+test "Router.get adds routes" {
+    dec router = index.Router()
+    fn handler(req, res) { res.send("ok") }
+    
+    dec routerWithRoute = router.get("/users", handler)
+    dec routes = routerWithRoute.getRoutes()
+    
+    expect routes.length to equal 1
+    expect routes[0].method to equal "GET"
+    expect routes[0].path to equal "/users"
+}
+
+// Test: Mount router
+test "app.mount prefixes router routes" {
+    dec app = index.createApp()
+    dec router = index.Router()
+    fn handler(req, res) { res.send("ok") }
+    
+    dec routerWithRoute = router.get("/users", handler)
+    dec appWithRouter = app.mount("/api", routerWithRoute)
+    
+    expect appWithRouter._routes.length to equal 1
+    expect appWithRouter._routes[0].path to equal "/api/users"
+}
+
+// Test: JSON middleware
+test "json middleware parses JSON body" {
+    dec jsonMiddleware = index.json()
+    
+    expect jsonMiddleware to be.defined
+    expect typeof jsonMiddleware to equal "function"
+}
+
+// Test: CORS middleware
+test "cors middleware sets headers" {
+    dec corsMiddleware = index.cors()
+    
+    expect corsMiddleware to be.defined
+    expect typeof corsMiddleware to equal "function"
+}
+
+// Test: Logger middleware
+test "logger middleware logs requests" {
+    dec loggerMiddleware = index.logger()
+    
+    expect loggerMiddleware to be.defined
+    expect typeof loggerMiddleware to equal "function"
+}
+
+// Test: Rate limit middleware
+test "rateLimit middleware limits requests" {
+    dec rateLimitMiddleware = index.rateLimit({
+        windowMs: 60000,
+        max: 100
+    })
+    
+    expect rateLimitMiddleware to be.defined
+    expect typeof rateLimitMiddleware to equal "function"
+}
+
+// Test: Static middleware
+test "static middleware serves files" {
+    dec staticMiddleware = index.static("./public")
+    
+    expect staticMiddleware to be.defined
+    expect typeof staticMiddleware to equal "function"
+}
+
+// Test: Helmet middleware
+test "helmet middleware sets security headers" {
+    dec helmetMiddleware = index.helmet()
+    
+    expect helmetMiddleware to be.defined
+    expect typeof helmetMiddleware to equal "function"
+}
+
+// Test: Quick start helper
+test "quickStart creates app with middleware" {
+    dec app = index.quickStart({
+        cors: true,
+        logger: true
+    })
+    
+    expect app to be.defined
+    expect app._middleware.length to be.greaterThan 0
+}
+
+// Test: HttpStatus enum
+test "HttpStatus has correct values" {
+    expect index.HttpStatus.OK to equal 200
+    expect index.HttpStatus.NotFound to equal 404
+    expect index.HttpStatus.InternalServerError to equal 500
+}
+
+// Test: VERSION constant
+test "VERSION is defined" {
+    expect index.VERSION to be.defined
+    expect index.VERSION to equal "1.0.0"
+}

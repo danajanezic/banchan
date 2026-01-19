@@ -1,0 +1,9 @@
+name = "banchan examples"
+version = "1.0.0"
+description = "Banchan Examples"
+author = "Dan Janezic"
+license = "MIT"
+
+depends [
+    "banchan"
+]

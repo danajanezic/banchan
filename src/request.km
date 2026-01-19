@@ -1,0 +1,134 @@
+// Banchan - Request Module
+// Handles HTTP request parsing and manipulation
+
+// Create a request object from Node.js IncomingMessage
+expose async fn fromNode(nodeReq) {
+    dec url = js(nodeReq) {
+        const url = require("url");
+        return url.parse(nodeReq.url, true);
+    }
+    
+    dec body = await parseBody(nodeReq)
+    
+    return {
+        method: nodeReq.method,
+        path: url.pathname,
+        url: nodeReq.url,
+        headers: nodeReq.headers,
+        query: url.query,
+        params: {},
+        body: body,
+        cookies: parseCookies(nodeReq.headers.cookie),
+        ip: getClientIp(nodeReq),
+        protocol: nodeReq.connection.encrypted ? "https" : "http",
+        hostname: nodeReq.headers.host,
+        fresh: false,
+        stale: true,
+        xhr: nodeReq.headers["x-requested-with"] == "XMLHttpRequest",
+        _nodeReq: nodeReq
+    }
+}
+
+// Parse request body
+async fn parseBody(nodeReq) {
+    return js(nodeReq) {
+        return new Promise((resolve, reject) => {
+            let body = "";
+            nodeReq.on("data", chunk => {
+                body += chunk.toString();
+            });
+            nodeReq.on("end", () => {
+                resolve(body);
+            });
+            nodeReq.on("error", reject);
+        });
+    }
+}
+
+// Parse cookies from header
+fn parseCookies(cookieHeader) {
+    |cookieHeader == undefined or cookieHeader == ""| => {
+        return {}
+    }
+    |true| => {
+        dec cookies = {}
+        dec pairs = cookieHeader.split(";")
+        
+        for pair in pairs {
+            dec trimmed = pair.trim()
+            dec eqIndex = trimmed.indexOf("=")
+            |eqIndex > 0| => {
+                dec name = trimmed.slice(0, eqIndex)
+                dec value = trimmed.slice(eqIndex + 1)
+                cookies = { ...cookies, [name]: decodeURIComponent(value) }
+            }
+        }
+        
+        return cookies
+    }
+}
+
+// Get client IP address
+fn getClientIp(nodeReq) {
+    dec forwarded = nodeReq.headers["x-forwarded-for"]
+    |forwarded| => {
+        return forwarded.split(",")[0].trim()
+    }
+    |true| => {
+        return nodeReq.connection.remoteAddress
+    }
+}
+
+// Add params to request (immutable)
+expose fn withParams(req, params) {
+    return { ...req, params: params }
+}
+
+// Get a specific header
+expose fn getHeader(req, name) {
+    return req.headers[name.toLowerCase()]
+}
+
+// Check if request accepts a content type
+expose fn accepts(req, type) {
+    dec accept = req.headers.accept
+    |accept == undefined| => {
+        return true
+    }
+    |true| => {
+        return accept.indexOf(type) >= 0 or accept.indexOf("*/*") >= 0
+    }
+}
+
+// Check if request is JSON
+expose fn isJson(req) {
+    dec contentType = req.headers["content-type"]
+    |contentType == undefined| => {
+        return false
+    }
+    |true| => {
+        return contentType.indexOf("application/json") >= 0
+    }
+}
+
+// Check if request is form data
+expose fn isForm(req) {
+    dec contentType = req.headers["content-type"]
+    |contentType == undefined| => {
+        return false
+    }
+    |true| => {
+        return contentType.indexOf("application/x-www-form-urlencoded") >= 0
+    }
+}
+
+// Check if request is multipart
+expose fn isMultipart(req) {
+    dec contentType = req.headers["content-type"]
+    |contentType == undefined| => {
+        return false
+    }
+    |true| => {
+        return contentType.indexOf("multipart/form-data") >= 0
+    }
+}

@@ -1,0 +1,345 @@
+// Banchan - Express-inspired Web Framework for KimchiLang
+// Core Application Module
+
+as request dep banchan.src.request
+as response dep banchan.src.response
+as router dep banchan.src.router
+
+// Module argument for default port
+arg port = 3000
+
+// HTTP status codes enum
+enum HttpStatus {
+    OK = 200,
+    Created = 201,
+    NoContent = 204,
+    BadRequest = 400,
+    Unauthorized = 401,
+    Forbidden = 403,
+    NotFound = 404,
+    MethodNotAllowed = 405,
+    InternalServerError = 500
+}
+
+// Create a new Banchan application
+expose fn createApp() {
+    dec middleware = []
+    dec routes = []
+    dec errorHandlers = []
+    dec settings = {}
+
+    // Add middleware to the stack
+    fn use(pathOrMiddleware, middlewareFn) {
+        |middlewareFn == undefined| => {
+            // Application-level middleware (no path)
+            dec newMiddleware = [...middleware, { path: "/", handler: pathOrMiddleware }]
+            return createAppWithState(newMiddleware, routes, errorHandlers, settings)
+        }
+        |true| => {
+            // Path-specific middleware
+            dec newMiddleware = [...middleware, { path: pathOrMiddleware, handler: middlewareFn }]
+            return createAppWithState(newMiddleware, routes, errorHandlers, settings)
+        }
+    }
+
+    // HTTP method handlers
+    fn get(path, handler) {
+        return addRoute("GET", path, handler)
+    }
+
+    fn post(path, handler) {
+        return addRoute("POST", path, handler)
+    }
+
+    fn put(path, handler) {
+        return addRoute("PUT", path, handler)
+    }
+
+    fn patch(path, handler) {
+        return addRoute("PATCH", path, handler)
+    }
+
+    fn delete(path, handler) {
+        return addRoute("DELETE", path, handler)
+    }
+
+    fn options(path, handler) {
+        return addRoute("OPTIONS", path, handler)
+    }
+
+    fn head(path, handler) {
+        return addRoute("HEAD", path, handler)
+    }
+
+    // Add a route for all HTTP methods
+    fn all(path, handler) {
+        return addRoute("ALL", path, handler)
+    }
+
+    // Internal: add a route
+    fn addRoute(method, path, handler) {
+        dec newRoute = { method: method, path: path, handler: handler }
+        dec newRoutes = [...routes, newRoute]
+        return createAppWithState(middleware, newRoutes, errorHandlers, settings)
+    }
+
+    // Add error handler
+    fn onError(handler) {
+        dec newErrorHandlers = [...errorHandlers, handler]
+        return createAppWithState(middleware, routes, newErrorHandlers, settings)
+    }
+
+    // Set application setting
+    fn set(key, value) {
+        dec newSettings = { ...settings, [key]: value }
+        return createAppWithState(middleware, routes, errorHandlers, newSettings)
+    }
+
+    // Get application setting
+    fn getSetting(key) {
+        return settings[key]
+    }
+
+    // Mount a router at a path
+    fn mount(path, routerInstance) {
+        dec routerRoutes = routerInstance.getRoutes()
+        dec routerMiddleware = routerInstance.getMiddleware()
+        
+        // Prefix all router routes with the mount path
+        dec prefixedRoutes = routerRoutes.map(r => {
+            dec fullPath = path + r.path
+            return { ...r, path: fullPath }
+        })
+        
+        dec prefixedMiddleware = routerMiddleware.map(m => {
+            dec fullPath = path + m.path
+            return { ...m, path: fullPath }
+        })
+        
+        dec newRoutes = [...routes, ...prefixedRoutes]
+        dec newMiddleware = [...middleware, ...prefixedMiddleware]
+        return createAppWithState(newMiddleware, newRoutes, errorHandlers, settings)
+    }
+
+    // Handle an incoming request
+    async fn handleRequest(req, res) {
+        try {
+            // Run middleware chain
+            dec middlewareResult = await runMiddleware(req, res, middleware, 0)
+            
+            |middlewareResult.stopped| => {
+                return res
+            }
+            |true| => {
+                // Find matching route
+                dec matchedRoute = findRoute(req.method, req.path, routes)
+                
+                |matchedRoute == null| => {
+                    res.status(HttpStatus.NotFound)
+                    res.json({ error: "Not Found", path: req.path })
+                    return res
+                }
+                |true| => {
+                    // Set route params on request
+                    dec reqWithParams = request.withParams(req, matchedRoute.params)
+                    
+                    // Execute route handler
+                    await matchedRoute.route.handler(reqWithParams, res)
+                    return res
+                }
+            }
+        } catch(e) {
+            // Run error handlers
+            await runErrorHandlers(e, req, res, errorHandlers, 0)
+            return res
+        }
+    }
+
+    // Run middleware chain recursively
+    async fn runMiddleware(req, res, middlewareList, index) {
+        |index >= middlewareList.length| => {
+            return { stopped: false }
+        }
+        |true| => {
+            dec mw = middlewareList[index]
+            dec pathMatches = matchPath(mw.path, req.path)
+            
+            |!pathMatches| => {
+                return await runMiddleware(req, res, middlewareList, index + 1)
+            }
+            |true| => {
+                dec nextCalled = false
+                dec stopped = false
+                
+                fn next() {
+                    nextCalled = true
+                }
+                
+                await mw.handler(req, res, next)
+                
+                |res.headersSent| => {
+                    return { stopped: true }
+                }
+                |nextCalled| => {
+                    return await runMiddleware(req, res, middlewareList, index + 1)
+                }
+                |true| => {
+                    return { stopped: true }
+                }
+            }
+        }
+    }
+
+    // Run error handlers
+    async fn runErrorHandlers(err, req, res, handlers, index) {
+        |index >= handlers.length| => {
+            // Default error handling
+            res.status(HttpStatus.InternalServerError)
+            res.json({ error: "Internal Server Error", message: err.message })
+        }
+        |true| => {
+            dec handler = handlers[index]
+            dec nextCalled = false
+            
+            fn next() {
+                nextCalled = true
+            }
+            
+            await handler(err, req, res, next)
+            
+            |nextCalled| => {
+                await runErrorHandlers(err, req, res, handlers, index + 1)
+            }
+        }
+    }
+
+    // Find matching route
+    fn findRoute(method, path, routeList) {
+        for route in routeList {
+            |route.method == method or route.method == "ALL"| => {
+                dec matchResult = matchRoute(route.path, path)
+                |matchResult.matches| => {
+                    return { route: route, params: matchResult.params }
+                }
+            }
+        }
+        return null
+    }
+
+    // Match a route pattern against a path
+    fn matchRoute(pattern, path) {
+        dec patternParts = pattern.split("/").filter(p => p != "")
+        dec pathParts = path.split("/").filter(p => p != "")
+        dec params = {}
+        
+        |patternParts.length != pathParts.length| => {
+            // Check for wildcard
+            dec lastPart = patternParts[patternParts.length - 1]
+            |lastPart == "*"| => {
+                // Wildcard matches rest
+                return { matches: true, params: params }
+            }
+            |true| => {
+                return { matches: false, params: {} }
+            }
+        }
+        |true| => {
+            for i in 0..patternParts.length {
+                dec patternPart = patternParts[i]
+                dec pathPart = pathParts[i]
+                
+                |patternPart.startsWith(":")| => {
+                    // Parameter capture
+                    dec paramName = patternPart.slice(1)
+                    params = { ...params, [paramName]: pathPart }
+                }
+                |patternPart == "*"| => {
+                    // Wildcard - matches anything
+                }
+                |patternPart != pathPart| => {
+                    return { matches: false, params: {} }
+                }
+            }
+            return { matches: true, params: params }
+        }
+    }
+
+    // Check if middleware path matches request path
+    fn matchPath(middlewarePath, requestPath) {
+        |middlewarePath == "/"| => {
+            return true
+        }
+        |true| => {
+            return requestPath.startsWith(middlewarePath)
+        }
+    }
+
+    // Start the server
+    // If no port is provided, uses the module arg default (3000)
+    async fn listen(portArg, callback) {
+        dec serverPort = portArg
+        |portArg == undefined| => {
+            serverPort = port
+        }
+        
+        dec http = js {
+            return require("http");
+        }
+        
+        dec server = js(http, request, response, handleRequest) {
+            return http.createServer(async (nodeReq, nodeRes) => {
+                const req = await request.fromNode(nodeReq);
+                const res = response.create(nodeRes);
+                await handleRequest(req, res);
+            });
+        }
+        
+        server.listen(serverPort, () => {
+            |callback != undefined| => {
+                callback()
+            }
+            |true| => {
+                print "Banchan server listening on port ${serverPort}"
+            }
+        })
+        
+        return server
+    }
+
+    // Return the app object
+    return {
+        use: use,
+        get: get,
+        post: post,
+        put: put,
+        patch: patch,
+        delete: delete,
+        options: options,
+        head: head,
+        all: all,
+        onError: onError,
+        set: set,
+        getSetting: getSetting,
+        mount: mount,
+        handleRequest: handleRequest,
+        listen: listen,
+        _middleware: middleware,
+        _routes: routes,
+        _settings: settings
+    }
+}
+
+// Helper to create app with existing state (for immutable updates)
+fn createAppWithState(middleware, routes, errorHandlers, settings) {
+    dec app = createApp()
+    return {
+        ...app,
+        _middleware: middleware,
+        _routes: routes,
+        _errorHandlers: errorHandlers,
+        _settings: settings
+    }
+}
+
+// Export HttpStatus enum
+expose HttpStatus

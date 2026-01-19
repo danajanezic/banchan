@@ -1,0 +1,19 @@
+// Banchan Example - Static File Server
+// Serve static files with Banchan
+
+as index dep banchan.src.index
+
+// SPA fallback handler
+fn spaFallback(req, res) {
+    res.sendFile("./public/index.html")
+}
+
+// Build and start application using method chaining
+dec app = index.createApp()
+    .use(index.logger({ format: "dev" }))
+    .use(index.static("./public", { index: "index.html", maxAge: 3600 }))
+    .get("*", spaFallback)
+
+app.listen(3000, () => {
+    print "🌶️ Static server running at http://localhost:3000"
+})

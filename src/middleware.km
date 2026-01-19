@@ -1,0 +1,505 @@
+// Banchan - Built-in Middleware
+// Common middleware functions for Banchan applications
+
+// JSON body parser middleware
+expose fn json() {
+    return (req, res, next) => {
+        dec contentType = req.headers["content-type"]
+        
+        |contentType != undefined and contentType.indexOf("application/json") >= 0| => {
+            |req.body != undefined and req.body != ""| => {
+                try {
+                    req.body = JSON.parse(req.body)
+                } catch(e) {
+                    res.status(400).json({ error: "Invalid JSON" })
+                    return
+                }
+            }
+        }
+        
+        next()
+    }
+}
+
+// URL-encoded body parser middleware
+expose fn urlencoded() {
+    return (req, res, next) => {
+        dec contentType = req.headers["content-type"]
+        
+        |contentType != undefined and contentType.indexOf("application/x-www-form-urlencoded") >= 0| => {
+            |req.body != undefined and req.body != ""| => {
+                dec parsed = {}
+                dec pairs = req.body.split("&")
+                
+                for pair in pairs {
+                    dec eqIndex = pair.indexOf("=")
+                    |eqIndex > 0| => {
+                        dec key = decodeURIComponent(pair.slice(0, eqIndex))
+                        dec value = decodeURIComponent(pair.slice(eqIndex + 1))
+                        parsed = { ...parsed, [key]: value }
+                    }
+                }
+                
+                req.body = parsed
+            }
+        }
+        
+        next()
+    }
+}
+
+// CORS middleware
+expose fn cors(options) {
+    dec opts = options
+    |options == undefined| => {
+        opts = {}
+    }
+    
+    dec origin = opts.origin or "*"
+    dec methods = opts.methods or "GET, POST, PUT, DELETE, PATCH, OPTIONS"
+    dec allowedHeaders = opts.allowedHeaders or "Content-Type, Authorization"
+    dec exposedHeaders = opts.exposedHeaders or ""
+    dec credentials = opts.credentials or false
+    dec maxAge = opts.maxAge or 86400
+    
+    return (req, res, next) => {
+        // Set CORS headers
+        res.set("Access-Control-Allow-Origin", origin)
+        res.set("Access-Control-Allow-Methods", methods)
+        res.set("Access-Control-Allow-Headers", allowedHeaders)
+        
+        |exposedHeaders != ""| => {
+            res.set("Access-Control-Expose-Headers", exposedHeaders)
+        }
+        
+        |credentials| => {
+            res.set("Access-Control-Allow-Credentials", "true")
+        }
+        
+        // Handle preflight requests
+        |req.method == "OPTIONS"| => {
+            res.set("Access-Control-Max-Age", "${maxAge}")
+            res.status(204).end()
+            return
+        }
+        
+        next()
+    }
+}
+
+// Logger middleware
+expose fn logger(options) {
+    dec opts = options
+    |options == undefined| => {
+        opts = {}
+    }
+    
+    dec format = opts.format or "default"
+    
+    return (req, res, next) => {
+        dec startTime = Date.now()
+        
+        // Store original end function
+        dec originalEnd = res.end
+        
+        // Override end to log after response
+        res.end = () => {
+            dec duration = Date.now() - startTime
+            dec timestamp = js { return new Date().toISOString(); }
+            
+            |format == "default"| => {
+                print "[${timestamp}] ${req.method} ${req.path} ${res.statusCode} - ${duration}ms"
+            }
+            |format == "short"| => {
+                print "${req.method} ${req.path} ${res.statusCode}"
+            }
+            |format == "dev"| => {
+                dec color = getStatusColor(res.statusCode)
+                print "${color}${req.method} ${req.path} ${res.statusCode} ${duration}ms\u001b[0m"
+            }
+            
+            originalEnd()
+        }
+        
+        next()
+    }
+}
+
+// Get ANSI color for status code
+fn getStatusColor(status) {
+    |status >= 500| => {
+        return "\u001b[31m" // Red
+    }
+    |status >= 400| => {
+        return "\u001b[33m" // Yellow
+    }
+    |status >= 300| => {
+        return "\u001b[36m" // Cyan
+    }
+    |status >= 200| => {
+        return "\u001b[32m" // Green
+    }
+    |true| => {
+        return "\u001b[0m" // Default
+    }
+}
+
+// Static file serving middleware
+expose fn static(rootPath, options) {
+    dec opts = options
+    |options == undefined| => {
+        opts = {}
+    }
+    
+    dec index = opts.index or "index.html"
+    dec dotfiles = opts.dotfiles or "ignore"
+    dec maxAge = opts.maxAge or 0
+    
+    return (req, res, next) => {
+        |req.method != "GET" and req.method != "HEAD"| => {
+            next()
+            return
+        }
+        
+        dec fs = js {
+            return require("fs").promises;
+        }
+        dec pathModule = js {
+            return require("path");
+        }
+        
+        dec filePath = pathModule.join(rootPath, req.path)
+        
+        // Security: prevent directory traversal
+        dec resolvedPath = pathModule.resolve(filePath)
+        dec resolvedRoot = pathModule.resolve(rootPath)
+        
+        |!resolvedPath.startsWith(resolvedRoot)| => {
+            res.status(403).json({ error: "Forbidden" })
+            return
+        }
+        
+        // Check for dotfiles
+        dec basename = pathModule.basename(filePath)
+        |basename.startsWith(".") and dotfiles == "ignore"| => {
+            next()
+            return
+        }
+        |basename.startsWith(".") and dotfiles == "deny"| => {
+            res.status(403).json({ error: "Forbidden" })
+            return
+        }
+        
+        try {
+            dec stats = await fs.stat(filePath)
+            
+            |stats.isDirectory()| => {
+                // Try index file
+                dec indexPath = pathModule.join(filePath, index)
+                try {
+                    dec content = await fs.readFile(indexPath)
+                    res.set("Cache-Control", "max-age=${maxAge}")
+                    res.type("text/html")
+                    res.send(content)
+                } catch(e) {
+                    next()
+                }
+            }
+            |true| => {
+                dec content = await fs.readFile(filePath)
+                dec ext = pathModule.extname(filePath)
+                dec mimeType = getMimeType(ext)
+                
+                res.set("Cache-Control", "max-age=${maxAge}")
+                res.type(mimeType)
+                res.send(content)
+            }
+        } catch(e) {
+            next()
+        }
+    }
+}
+
+// Get MIME type from extension
+fn getMimeType(ext) {
+    dec mimeTypes = {
+        ".html": "text/html",
+        ".css": "text/css",
+        ".js": "application/javascript",
+        ".mjs": "application/javascript",
+        ".json": "application/json",
+        ".png": "image/png",
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".gif": "image/gif",
+        ".svg": "image/svg+xml",
+        ".ico": "image/x-icon",
+        ".txt": "text/plain",
+        ".pdf": "application/pdf",
+        ".xml": "application/xml",
+        ".woff": "font/woff",
+        ".woff2": "font/woff2",
+        ".ttf": "font/ttf",
+        ".eot": "application/vnd.ms-fontobject",
+        ".mp4": "video/mp4",
+        ".webm": "video/webm",
+        ".mp3": "audio/mpeg",
+        ".wav": "audio/wav"
+    }
+    
+    return mimeTypes[ext] or "application/octet-stream"
+}
+
+// Rate limiting middleware
+expose fn rateLimit(options) {
+    dec opts = options
+    |options == undefined| => {
+        opts = {}
+    }
+    
+    dec windowMs = opts.windowMs or 60000 // 1 minute
+    dec max = opts.max or 100 // 100 requests per window
+    dec message = opts.message or { error: "Too many requests, please try again later" }
+    
+    dec requests = {}
+    
+    return (req, res, next) => {
+        dec clientIp = req.ip or "unknown"
+        dec now = Date.now()
+        
+        // Initialize or get client record
+        |requests[clientIp] == undefined| => {
+            requests = { ...requests, [clientIp]: { count: 0, resetTime: now + windowMs } }
+        }
+        
+        dec clientRecord = requests[clientIp]
+        
+        // Reset if window expired
+        |now > clientRecord.resetTime| => {
+            requests = { ...requests, [clientIp]: { count: 0, resetTime: now + windowMs } }
+            clientRecord = requests[clientIp]
+        }
+        
+        // Increment count
+        clientRecord.count = clientRecord.count + 1
+        requests = { ...requests, [clientIp]: clientRecord }
+        
+        // Set rate limit headers
+        res.set("X-RateLimit-Limit", "${max}")
+        res.set("X-RateLimit-Remaining", "${Math.max(0, max - clientRecord.count)}")
+        res.set("X-RateLimit-Reset", "${Math.ceil(clientRecord.resetTime / 1000)}")
+        
+        // Check if over limit
+        |clientRecord.count > max| => {
+            res.status(429).json(message)
+            return
+        }
+        
+        next()
+    }
+}
+
+// Helmet-like security headers middleware
+expose fn helmet(options) {
+    dec opts = options
+    |options == undefined| => {
+        opts = {}
+    }
+    
+    return (req, res, next) => {
+        // X-Content-Type-Options
+        |opts.noSniff != false| => {
+            res.set("X-Content-Type-Options", "nosniff")
+        }
+        
+        // X-Frame-Options
+        |opts.frameguard != false| => {
+            dec frameOption = opts.frameguard or "SAMEORIGIN"
+            res.set("X-Frame-Options", frameOption)
+        }
+        
+        // X-XSS-Protection
+        |opts.xssFilter != false| => {
+            res.set("X-XSS-Protection", "1; mode=block")
+        }
+        
+        // Strict-Transport-Security
+        |opts.hsts != false| => {
+            dec maxAge = opts.hstsMaxAge or 15552000
+            res.set("Strict-Transport-Security", "max-age=${maxAge}; includeSubDomains")
+        }
+        
+        // X-DNS-Prefetch-Control
+        |opts.dnsPrefetchControl != false| => {
+            res.set("X-DNS-Prefetch-Control", "off")
+        }
+        
+        // Referrer-Policy
+        |opts.referrerPolicy != false| => {
+            dec policy = opts.referrerPolicy or "no-referrer"
+            res.set("Referrer-Policy", policy)
+        }
+        
+        next()
+    }
+}
+
+// Compression middleware (basic gzip support)
+expose fn compression() {
+    return (req, res, next) => {
+        dec acceptEncoding = req.headers["accept-encoding"] or ""
+        
+        |acceptEncoding.indexOf("gzip") >= 0| => {
+            dec zlib = js {
+                return require("zlib");
+            }
+            
+            // Store original send
+            dec originalSend = res.send
+            
+            res.send = (data) => {
+                dec compressed = zlib.gzipSync(data)
+                res.set("Content-Encoding", "gzip")
+                res.set("Vary", "Accept-Encoding")
+                originalSend(compressed)
+            }
+        }
+        
+        next()
+    }
+}
+
+// Request timeout middleware
+expose fn timeout(ms) {
+    return (req, res, next) => {
+        dec timeoutId = js(ms) {
+            return setTimeout(() => {
+                if (!res.headersSent) {
+                    res.status(408).json({ error: "Request Timeout" });
+                }
+            }, ms);
+        }
+        
+        // Store original end
+        dec originalEnd = res.end
+        
+        res.end = () => {
+            js(timeoutId) {
+                clearTimeout(timeoutId);
+            }
+            originalEnd()
+        }
+        
+        next()
+    }
+}
+
+// Cookie parser middleware
+expose fn cookieParser(secret) {
+    return (req, res, next) => {
+        dec cookieHeader = req.headers.cookie
+        
+        |cookieHeader != undefined and cookieHeader != ""| => {
+            dec cookies = {}
+            dec signedCookies = {}
+            dec pairs = cookieHeader.split(";")
+            
+            for pair in pairs {
+                dec trimmed = pair.trim()
+                dec eqIndex = trimmed.indexOf("=")
+                
+                |eqIndex > 0| => {
+                    dec name = trimmed.slice(0, eqIndex)
+                    dec value = decodeURIComponent(trimmed.slice(eqIndex + 1))
+                    
+                    // Check for signed cookie
+                    |secret != undefined and value.startsWith("s:")| => {
+                        // Verify signature (simplified)
+                        signedCookies = { ...signedCookies, [name]: value.slice(2) }
+                    }
+                    |true| => {
+                        cookies = { ...cookies, [name]: value }
+                    }
+                }
+            }
+            
+            req.cookies = cookies
+            req.signedCookies = signedCookies
+        }
+        
+        next()
+    }
+}
+
+// Method override middleware (for PUT/DELETE via POST)
+expose fn methodOverride(getter) {
+    dec getMethod = getter
+    |getter == undefined| => {
+        getMethod = "_method"
+    }
+    
+    return (req, res, next) => {
+        |req.method == "POST"| => {
+            dec method = null
+            
+            |typeof getMethod == "string"| => {
+                // Check query string
+                method = req.query[getMethod]
+                
+                // Check body
+                |method == undefined and req.body != undefined| => {
+                    method = req.body[getMethod]
+                }
+            }
+            |typeof getMethod == "function"| => {
+                method = getMethod(req)
+            }
+            
+            |method != undefined| => {
+                dec upperMethod = method.toUpperCase()
+                |upperMethod == "PUT" or upperMethod == "DELETE" or upperMethod == "PATCH"| => {
+                    req.method = upperMethod
+                    req.originalMethod = "POST"
+                }
+            }
+        }
+        
+        next()
+    }
+}
+
+// Not found handler (should be last middleware)
+expose fn notFound() {
+    return (req, res, next) => {
+        res.status(404).json({
+            error: "Not Found",
+            message: "The requested resource was not found",
+            path: req.path
+        })
+    }
+}
+
+// Error handler middleware (should be last)
+expose fn errorHandler(options) {
+    dec opts = options
+    |options == undefined| => {
+        opts = {}
+    }
+    
+    dec showStack = opts.showStack or false
+    
+    return (err, req, res, next) => {
+        dec status = err.status or err.statusCode or 500
+        
+        dec response = {
+            error: err.name or "Error",
+            message: err.message or "Internal Server Error"
+        }
+        
+        |showStack and err.stack| => {
+            response = { ...response, stack: err.stack }
+        }
+        
+        res.status(status).json(response)
+    }
+}

@@ -1,0 +1,184 @@
+// Banchan Example - REST API
+// A more complete REST API example with routing and middleware
+
+as index dep banchan.src.index
+
+// Custom error types
+dec NotFoundError = error.create("NotFoundError")
+dec ValidationError = error.create("ValidationError")
+
+// In-memory data store using JS interop for mutable state
+dec store = js {
+    return {
+        users: [
+            { id: 1, name: "Alice", email: "alice@example.com" },
+            { id: 2, name: "Bob", email: "bob@example.com" },
+            { id: 3, name: "Charlie", email: "charlie@example.com" }
+        ],
+        nextId: 4
+    };
+}
+
+// Route handlers
+async fn listUsers(req, res) {
+    dec page = parseInt(req.query.page) or 1
+    dec limit = parseInt(req.query.limit) or 10
+    dec start = (page - 1) * limit
+    dec end = start + limit
+    
+    dec paginatedUsers = store.users.slice(start, end)
+    
+    res.json({
+        data: paginatedUsers,
+        pagination: {
+            page: page,
+            limit: limit,
+            total: store.users.length,
+            pages: Math.ceil(store.users.length / limit)
+        }
+    })
+}
+
+async fn getUser(req, res) {
+    dec id = parseInt(req.params.id)
+    dec user = store.users.find(u => u.id == id)
+    
+    |user == undefined| => {
+        res.status(404).json({ error: "User not found", id: id })
+        return
+    }
+    
+    res.json({ data: user })
+}
+
+async fn createUser(req, res) {
+    dec body = req.body
+    
+    |body.name == undefined or body.name == ""| => {
+        res.status(400).json({ error: "Validation failed", message: "Name is required" })
+        return
+    }
+    
+    |body.email == undefined or body.email == ""| => {
+        res.status(400).json({ error: "Validation failed", message: "Email is required" })
+        return
+    }
+    
+    dec existing = store.users.find(u => u.email == body.email)
+    |existing != undefined| => {
+        res.status(409).json({ error: "Conflict", message: "Email already exists" })
+        return
+    }
+    
+    dec newUser = { id: store.nextId, name: body.name, email: body.email }
+    js(store, newUser) {
+        store.users.push(newUser);
+        store.nextId++;
+    }
+    
+    res.status(201).json({ data: newUser, message: "User created successfully" })
+}
+
+async fn updateUser(req, res) {
+    dec id = parseInt(req.params.id)
+    dec body = req.body
+    dec userIndex = store.users.findIndex(u => u.id == id)
+    
+    |userIndex == -1| => {
+        res.status(404).json({ error: "User not found", id: id })
+        return
+    }
+    
+    dec user = store.users[userIndex]
+    dec updatedUser = {
+        id: user.id,
+        name: body.name or user.name,
+        email: body.email or user.email
+    }
+    
+    js(store, userIndex, updatedUser) {
+        store.users[userIndex] = updatedUser;
+    }
+    
+    res.json({ data: updatedUser, message: "User updated successfully" })
+}
+
+async fn deleteUser(req, res) {
+    dec id = parseInt(req.params.id)
+    dec userIndex = store.users.findIndex(u => u.id == id)
+    
+    |userIndex == -1| => {
+        res.status(404).json({ error: "User not found", id: id })
+        return
+    }
+    
+    js(store, userIndex) {
+        store.users.splice(userIndex, 1);
+    }
+    
+    res.status(204).end()
+}
+
+async fn healthCheck(req, res) {
+    res.json({
+        status: "healthy",
+        timestamp: Date.now()
+    })
+}
+
+async fn apiInfo(req, res) {
+    res.json({
+        name: "Banchan API Example",
+        version: index.VERSION,
+        endpoints: [
+            { method: "GET", path: "/api/users", description: "List all users" },
+            { method: "GET", path: "/api/users/:id", description: "Get a user by ID" },
+            { method: "POST", path: "/api/users", description: "Create a new user" },
+            { method: "PUT", path: "/api/users/:id", description: "Update a user" },
+            { method: "DELETE", path: "/api/users/:id", description: "Delete a user" },
+            { method: "GET", path: "/health", description: "Health check" }
+        ]
+    })
+}
+
+fn errorHandler(err, req, res, next) {
+    print "Error: ${err.message}"
+    
+    |err is NotFoundError| => {
+        res.status(404).json({ error: "Not Found", message: err.message })
+        return
+    }
+    
+    |err is ValidationError| => {
+        res.status(400).json({ error: "Validation Error", message: err.message })
+        return
+    }
+    
+    res.status(500).json({ error: "Internal Server Error", message: err.message })
+}
+
+// Build user router
+dec userRouter = index.Router()
+    .get("/", listUsers)
+    .get("/:id", getUser)
+    .post("/", createUser)
+    .put("/:id", updateUser)
+    .delete("/:id", deleteUser)
+
+// Build and start application
+dec PORT = js { return process.env.PORT || 3000; }
+
+dec app = index.createApp()
+    .use(index.json())
+    .use(index.cors())
+    .use(index.logger())
+    .use(index.rateLimit({ windowMs: 60000, max: 100 }))
+    .mount("/api/users", userRouter)
+    .get("/health", healthCheck)
+    .get("/api", apiInfo)
+    .onError(errorHandler)
+
+app.listen(PORT, () => {
+    print "🌶️ Banchan API running at http://localhost:${PORT}"
+    print "📚 API docs at http://localhost:${PORT}/api"
+})

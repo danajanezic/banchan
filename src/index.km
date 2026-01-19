@@ -1,0 +1,55 @@
+// Banchan - Main Entry Point
+// Express-inspired Web Framework for KimchiLang
+
+as app dep banchan.src.app
+as router dep banchan.src.router
+as middleware dep banchan.src.middleware
+as request dep banchan.src.request
+as response dep banchan.src.response
+
+// Re-export core functionality
+expose dec createApp = app.createApp
+expose dec Router = router.createRouter
+expose dec HttpStatus = app.HttpStatus
+
+// Re-export middleware
+expose dec json = middleware.json
+expose dec urlencoded = middleware.urlencoded
+expose dec cors = middleware.cors
+expose dec logger = middleware.logger
+expose dec static = middleware.static
+expose dec rateLimit = middleware.rateLimit
+expose dec helmet = middleware.helmet
+expose dec compression = middleware.compression
+expose dec timeout = middleware.timeout
+expose dec cookieParser = middleware.cookieParser
+expose dec methodOverride = middleware.methodOverride
+expose dec notFound = middleware.notFound
+expose dec errorHandler = middleware.errorHandler
+
+// Version
+expose dec VERSION = "1.0.0"
+
+// Quick start helper - creates app with common middleware using chaining
+expose fn quickStart(options) {
+    dec opts = options or {}
+    
+    // Build middleware array using filter to avoid reassignment
+    dec allMiddleware = [
+        { enabled: opts.json != false, mw: json() },
+        { enabled: opts.urlencoded != false, mw: urlencoded() },
+        { enabled: opts.cors == true, mw: cors(opts.corsOptions) },
+        { enabled: opts.logger != false, mw: logger(opts.loggerOptions) },
+        { enabled: opts.helmet != false, mw: helmet(opts.helmetOptions) }
+    ]
+    
+    dec enabledMiddleware = allMiddleware
+        .filter(item => item.enabled)
+        .map(item => item.mw)
+    
+    // Apply all middleware using reduce
+    return enabledMiddleware.reduce(
+        (app, mw) => app.use(mw),
+        createApp()
+    )
+}

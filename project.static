@@ -1,0 +1,22 @@
+{
+    "name": "banchan",
+    "version": "1.0.0",
+    "description": "Express-inspired web framework for KimchiLang",
+    "main": "src/index.km",
+    "author": "Banchan Contributors",
+    "license": "MIT",
+    "keywords": [
+        "web",
+        "framework",
+        "http",
+        "server",
+        "express",
+        "kimchi",
+        "kimchilang"
+    ],
+    "repository": {
+        "type": "git",
+        "url": "https://github.com/danajanezic/banchan"
+    },
+    "dependencies": {}
+}

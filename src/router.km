@@ -1,0 +1,128 @@
+// Banchan - Router Module
+// Modular routing system similar to Express Router
+
+// Create a new router instance
+expose fn createRouter() {
+    dec middleware = []
+    dec routes = []
+
+    // Add middleware to the router
+    fn use(pathOrMiddleware, middlewareFn) {
+        |middlewareFn == undefined| => {
+            dec newMiddleware = [...middleware, { path: "/", handler: pathOrMiddleware }]
+            return createRouterWithState(newMiddleware, routes)
+        }
+        |true| => {
+            dec newMiddleware = [...middleware, { path: pathOrMiddleware, handler: middlewareFn }]
+            return createRouterWithState(newMiddleware, routes)
+        }
+    }
+
+    // HTTP method handlers
+    fn get(path, handler) {
+        return addRoute("GET", path, handler)
+    }
+
+    fn post(path, handler) {
+        return addRoute("POST", path, handler)
+    }
+
+    fn put(path, handler) {
+        return addRoute("PUT", path, handler)
+    }
+
+    fn patch(path, handler) {
+        return addRoute("PATCH", path, handler)
+    }
+
+    fn delete(path, handler) {
+        return addRoute("DELETE", path, handler)
+    }
+
+    fn options(path, handler) {
+        return addRoute("OPTIONS", path, handler)
+    }
+
+    fn head(path, handler) {
+        return addRoute("HEAD", path, handler)
+    }
+
+    fn all(path, handler) {
+        return addRoute("ALL", path, handler)
+    }
+
+    // Internal: add a route
+    fn addRoute(method, path, handler) {
+        dec newRoute = { method: method, path: path, handler: handler }
+        dec newRoutes = [...routes, newRoute]
+        return createRouterWithState(middleware, newRoutes)
+    }
+
+    // Get all routes
+    fn getRoutes() {
+        return routes
+    }
+
+    // Get all middleware
+    fn getMiddleware() {
+        return middleware
+    }
+
+    // Route chaining - define multiple handlers for same path
+    fn route(path) {
+        return {
+            get: (handler) => addRoute("GET", path, handler),
+            post: (handler) => addRoute("POST", path, handler),
+            put: (handler) => addRoute("PUT", path, handler),
+            patch: (handler) => addRoute("PATCH", path, handler),
+            delete: (handler) => addRoute("DELETE", path, handler),
+            all: (handler) => addRoute("ALL", path, handler)
+        }
+    }
+
+    // Parameter middleware - runs when a param is present
+    fn param(paramName, handler) {
+        dec paramMiddleware = async (req, res, next) => {
+            dec paramValue = req.params[paramName]
+            |paramValue != undefined| => {
+                await handler(req, res, next, paramValue)
+            }
+            |true| => {
+                next()
+            }
+        }
+        
+        dec newMiddleware = [...middleware, { path: "/", handler: paramMiddleware, isParam: true, paramName: paramName }]
+        return createRouterWithState(newMiddleware, routes)
+    }
+
+    return {
+        use: use,
+        get: get,
+        post: post,
+        put: put,
+        patch: patch,
+        delete: delete,
+        options: options,
+        head: head,
+        all: all,
+        getRoutes: getRoutes,
+        getMiddleware: getMiddleware,
+        route: route,
+        param: param,
+        _middleware: middleware,
+        _routes: routes
+    }
+}
+
+// Helper to create router with existing state
+fn createRouterWithState(middleware, routes) {
+    dec router = createRouter()
+    return {
+        ...router,
+        _middleware: middleware,
+        _routes: routes,
+        getRoutes: () => routes,
+        getMiddleware: () => middleware
+    }
+}
